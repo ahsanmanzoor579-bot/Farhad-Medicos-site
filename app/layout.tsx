@@ -3,7 +3,7 @@ import { Atkinson_Hyperlegible_Next } from "next/font/google";
 import "./globals.css";
 
 // Designed to keep look-alike letters apart, which matters when reading drug names.
-const atkinson = Atkinson_Hyperlegible_Next({ subsets: ["latin"] });
+const atkinson = Atkinson_Hyperlegible_Next({ subsets: ["latin"], adjustFontFallback: false });
 
 export const metadata: Metadata = {
   title: "Farhad Medicos",

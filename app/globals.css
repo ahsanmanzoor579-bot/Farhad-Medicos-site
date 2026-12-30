@@ -38,6 +38,7 @@
 }
 
 @theme inline {
+  --font-weight-bold: 600;
   --color-surface: var(--surface);
   --color-paper: var(--paper);
   --color-ink: var(--ink);
@@ -68,7 +69,7 @@
   .label { @apply mb-1 block text-sm font-semibold; }
   .hint { @apply text-sm text-muted; }
   .panel { @apply rounded-lg border border-line bg-paper; }
-  .tag { @apply inline-block rounded px-2 py-0.5 text-xs font-semibold; }
+  .tag { @apply inline-block rounded px-2 py-0.5 text-xs font-semibold whitespace-nowrap; }
   .tag-ok { @apply bg-brand-soft text-ink; }
   .tag-warn { @apply bg-warn-soft text-warn; }
   .tag-danger { @apply bg-danger-soft text-danger; }

@@ -877,7 +877,6 @@ export async function importPakistaniMedicines() {
       const barcodeString = `896${String(count).padStart(10, '0')}`;
 
       const basePurchasePrice = 30 + Math.floor(Math.random() * 600);
-      const retailPrice = Math.round(basePurchasePrice * (1.12 + Math.random() * 0.30));
       const stripsPerBox = [10, 14, 20, 28, 30][count % 5];
 
       medicinesList.push({

@@ -37,7 +37,7 @@ export default function ImportDbModal({
         onClose();
         setSuccess(null);
       }, 3000);
-    } catch (err: any) {
+    } catch {
       setError('Import failed. Unlock Admin Control first, then try again.');
     } finally {
       setLoading(false);

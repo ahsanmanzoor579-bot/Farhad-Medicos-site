@@ -129,7 +129,7 @@ export default function AddMedicineModal({
     let initialBatch = undefined;
     if (hasBatchInfo) {
       if (!batchNumber || !expiryDate || !purchasePriceRaw || !retailPriceRaw || !quantityRaw) {
-        alert('Please fill out all batch fields (Batch Number, Expiry Date, Purchase Price, Retail Price, and Quantity) if you want to add stock!');
+        alert('Please fill out all batch fields (Batch Number, Expiry Date, Purchase Price, Retail Price, and Quantity) to add stock.');
         return;
       }
       initialBatch = {
