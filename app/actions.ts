@@ -3,6 +3,50 @@
 import { connectToDatabase } from '@/lib/mongodb';
 import { revalidatePath } from 'next/cache';
 import { randomUUID } from 'crypto';
+import { cookies, headers } from 'next/headers';
+import { requireAdmin, requireSession } from '@/lib/auth';
+import { ADMIN_COOKIE, ADMIN_TTL, checkCredentials, clearRateLimit, createToken, rateLimit } from '@/lib/session';
+
+// Argument types are not enforced on the wire: check every value a caller sends.
+function text(value: unknown, field: string, max = 200): string {
+  if (typeof value !== 'string' || !value.trim() || value.length > max) throw new Error(`Invalid ${field}.`);
+  return value.trim();
+}
+const optionalText = (value: unknown, field: string) =>
+  value === undefined || value === null || value === '' ? null : text(value, field);
+
+function amount(value: unknown, field: string, min = 0, integer = false): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > 1e9 || (integer && !Number.isInteger(value))) {
+    throw new Error(`Invalid ${field}.`);
+  }
+  return value;
+}
+
+function isoDate(value: unknown, field: string): string {
+  const date = new Date(text(value, field, 40));
+  if (Number.isNaN(date.getTime())) throw new Error(`Invalid ${field}.`);
+  return date.toISOString();
+}
+
+const toUnit = (value: unknown): 'BOX' | 'STRIP' => (value === 'STRIP' ? 'STRIP' : 'BOX');
+
+export async function unlockAdmin(username: string, password: string): Promise<{ ok: boolean; error?: string }> {
+  await requireSession();
+  const ip = (await headers()).get('x-forwarded-for')?.split(',')[0].trim() || 'local';
+  if (!rateLimit(`admin:${ip}`)) return { ok: false, error: 'Too many attempts. Try again in 15 minutes.' };
+  if (!checkCredentials(username, password, process.env.ADMIN_PANEL_USER, process.env.ADMIN_PANEL_PASSWORD)) {
+    return { ok: false, error: 'Invalid username or password.' };
+  }
+  clearRateLimit(`admin:${ip}`);
+  (await cookies()).set(ADMIN_COOKIE, createToken('admin', ADMIN_TTL), {
+    httpOnly: true,
+    sameSite: 'strict',
+    secure: process.env.NODE_ENV === 'production',
+    path: '/',
+    maxAge: ADMIN_TTL,
+  });
+  return { ok: true };
+}
 
 // Collections Helper
 async function getCollection(name: string): Promise<any> {
@@ -11,6 +55,7 @@ async function getCollection(name: string): Promise<any> {
 }
 
 export async function getDashboardData() {
+  await requireSession();
   try {
     const { db } = await connectToDatabase();
     const batchesCol = db.collection('batches');
@@ -90,11 +135,12 @@ export async function getDashboardData() {
     };
   } catch (error) {
     console.error('Error in getDashboardData:', error);
-    return { totalUniqueMedicines: 0, totalStockValue: 0, expiredCount: 0, shortExpiryCount: 0, lowStockCount: 0, dailySell: 0, dailyProfit: 0 };
+    throw error;
   }
 }
 
 export async function getTodaySalesDetails() {
+  await requireSession();
   try {
     const salesCol = await getCollection('sales');
     const medicinesCol = await getCollection('medicines');
@@ -174,11 +220,12 @@ export async function getTodaySalesDetails() {
     return salesItemsList;
   } catch (error) {
     console.error('Error in getTodaySalesDetails:', error);
-    return [];
+    throw error;
   }
 }
 
 export async function getInventoryData() {
+  await requireSession();
   try {
     const { db } = await connectToDatabase();
 
@@ -191,7 +238,8 @@ export async function getInventoryData() {
           minStockLevel: 1, 
           rackLocation: 1, 
           stripsPerBox: 1, 
-          defaultSellingUnit: 1 
+          defaultSellingUnit: 1,
+          barcode: 1
         } 
       }).toArray(),
       db.collection('categories').find({}, { projection: { name: 1 } }).toArray(),
@@ -247,6 +295,7 @@ export async function getInventoryData() {
         categoryName: catName,
         minStockLevel: med.minStockLevel,
         rackLocation: med.rackLocation || null,
+        barcode: med.barcode || null,
         totalStockUnits: totalStock,
         displayStock: { boxes, strips },
         stripsPerBox,
@@ -262,16 +311,17 @@ export async function getInventoryData() {
     });
   } catch (error) {
     console.error('Error in getInventoryData:', error);
-    return [];
+    throw error;
   }
 }
 
 // On-demand batch loading for expanded rows
 export async function getMedicineBatches(medicineId: string) {
+  await requireSession();
   try {
     const batchesCol = await getCollection('batches');
     const batches = await batchesCol
-      .find({ medicineId })
+      .find({ medicineId: text(medicineId, 'medicine') })
       .sort({ expiryDate: 1 })
       .toArray();
 
@@ -290,6 +340,7 @@ export async function getMedicineBatches(medicineId: string) {
 }
 
 export async function getCategories() {
+  await requireSession();
   try {
     const categoriesCol = await getCollection('categories');
     const list = await categoriesCol.find({}).toArray();
@@ -298,7 +349,7 @@ export async function getCategories() {
       .sort((a: any, b: any) => a.name.localeCompare(b.name));
   } catch (error) {
     console.error('Error in getCategories:', error);
-    return [];
+    throw error;
   }
 }
 
@@ -320,47 +371,57 @@ export async function addMedicineAndCategory(data: {
     unit?: 'BOX' | 'STRIP';
   };
 }) {
+  await requireSession();
+  const name = text(data.medicineName, 'medicine name');
+  const genericFormula = text(data.genericFormula, 'generic formula');
+  const categoryName = text(data.categoryName, 'category');
+  const minStockLevel = amount(data.minStockLevel, 'minimum stock', 0, true);
+  const rackLocation = optionalText(data.rackLocation, 'rack location');
+  const barcode = optionalText(data.barcode, 'barcode');
+  const strips = amount(data.stripsPerBox ?? 1, 'strips per box', 1, true);
+  const batch = data.initialBatch && {
+    batchNumber: text(data.initialBatch.batchNumber, 'batch number'),
+    expiryDate: isoDate(data.initialBatch.expiryDate, 'expiry date'),
+    purchasePrice: amount(data.initialBatch.purchasePrice, 'purchase price'),
+    retailPrice: amount(data.initialBatch.retailPrice, 'retail price'),
+    quantity: amount(data.initialBatch.quantity, 'quantity', 1, true),
+    unit: toUnit(data.initialBatch.unit),
+  };
+
   const categoriesCol = await getCollection('categories');
   const medicinesCol = await getCollection('medicines');
   const batchesCol = await getCollection('batches');
 
-  const category = await categoriesCol.findOne({ name: data.categoryName });
+  const category = await categoriesCol.findOne({ name: categoryName });
   let categoryId = category?._id;
 
   if (!category) {
     categoryId = randomUUID();
-    await categoriesCol.insertOne({ _id: categoryId, name: data.categoryName });
+    await categoriesCol.insertOne({ _id: categoryId, name: categoryName });
   }
 
-  const strips = typeof data.stripsPerBox === 'number' ? data.stripsPerBox : 1;
   const medicineId = randomUUID();
 
   await medicinesCol.insertOne({
     _id: medicineId,
-    name: data.medicineName,
-    genericFormula: data.genericFormula,
-    categoryId: categoryId,
-    minStockLevel: data.minStockLevel,
-    rackLocation: data.rackLocation || null,
-    barcode: data.barcode || null,
+    name,
+    genericFormula,
+    categoryId,
+    minStockLevel,
+    rackLocation,
+    barcode,
     stripsPerBox: strips,
-    defaultSellingUnit: data.defaultSellingUnit || 'BOX',
+    defaultSellingUnit: toUnit(data.defaultSellingUnit),
     createdAt: new Date().toISOString()
   });
 
-  if (data.initialBatch) {
-    const b = data.initialBatch;
-    const unit = b.unit || 'BOX';
-    const quantityInStrips = unit === 'BOX' ? b.quantity * strips : b.quantity;
-    
+  if (batch) {
+    const { unit, quantity, ...fields } = batch;
     await batchesCol.insertOne({
       _id: randomUUID(),
-      medicineId: medicineId,
-      batchNumber: b.batchNumber,
-      expiryDate: new Date(b.expiryDate).toISOString(),
-      purchasePrice: b.purchasePrice,
-      retailPrice: b.retailPrice,
-      quantity: quantityInStrips,
+      medicineId,
+      ...fields,
+      quantity: unit === 'BOX' ? quantity * strips : quantity,
       createdAt: new Date().toISOString()
     });
   }
@@ -377,91 +438,92 @@ export async function addBatch(data: {
   quantity: number;
   unit?: 'BOX' | 'STRIP';
 }) {
+  await requireSession();
+  const medicineId = text(data.medicineId, 'medicine');
+  const batch = {
+    batchNumber: text(data.batchNumber, 'batch number'),
+    expiryDate: isoDate(data.expiryDate, 'expiry date'),
+    purchasePrice: amount(data.purchasePrice, 'purchase price'),
+    retailPrice: amount(data.retailPrice, 'retail price'),
+  };
+  const count = amount(data.quantity, 'quantity', 1, true);
+
   const medicinesCol = await getCollection('medicines');
   const batchesCol = await getCollection('batches');
 
-  const med = await medicinesCol.findOne({ _id: data.medicineId });
+  const med = await medicinesCol.findOne({ _id: medicineId });
   if (!med) throw new Error('Medicine not found.');
-
-  const stripsPerBox = med.stripsPerBox || 1;
-  const unit = data.unit || 'BOX';
-  const quantity = unit === 'BOX' ? data.quantity * stripsPerBox : data.quantity;
 
   await batchesCol.insertOne({
     _id: randomUUID(),
-    medicineId: data.medicineId,
-    batchNumber: data.batchNumber,
-    expiryDate: new Date(data.expiryDate).toISOString(),
-    purchasePrice: data.purchasePrice,
-    retailPrice: data.retailPrice,
-    quantity,
+    medicineId,
+    ...batch,
+    quantity: toUnit(data.unit) === 'BOX' ? count * (med.stripsPerBox || 1) : count,
     createdAt: new Date().toISOString()
   });
 
   revalidatePath('/');
 }
 
-export async function checkoutSale(items: Array<{
-  medicineId: string;
-  batchId: string;
-  quantity: number;
-  unit: 'BOX' | 'STRIP';
-  price: number;
-}>) {
+/** Quantities are in strips. Prices come from the database, never from the caller. */
+export async function checkoutSale(
+  items: Array<{ medicineId: string; batchId: string; quantity: number; unit: 'BOX' | 'STRIP' }>,
+  discountPercent = 0
+) {
+  await requireSession();
+  if (!Array.isArray(items) || items.length === 0 || items.length > 200) throw new Error('Invalid cart.');
+  const discount = amount(discountPercent, 'discount');
+  if (discount > 100) throw new Error('Invalid discount.');
+  const lines = items.map(item => ({
+    medicineId: text(item?.medicineId, 'medicine'),
+    batchId: text(item?.batchId, 'batch'),
+    quantity: amount(item?.quantity, 'quantity', 1, true),
+    unit: toUnit(item?.unit),
+  }));
+
   const salesCol = await getCollection('sales');
   const batchesCol = await getCollection('batches');
+  const medicinesCol = await getCollection('medicines');
 
   const saleId = randomUUID();
   let total = 0;
   const itemsRecord: Record<string, any> = {};
+  const taken: typeof lines = [];
 
-  for (let index = 0; index < items.length; index++) {
-    const item = items[index];
-    const itemId = `item-${saleId}-${index}`;
-    itemsRecord[itemId] = {
-      id: itemId,
-      saleId,
-      medicineId: item.medicineId,
-      batchId: item.batchId,
-      quantity: item.quantity,
-      unit: item.unit,
-      price: item.price
-    };
+  // shortcut: failed carts are undone by compensating updates; use a transaction if the server can crash mid-sale.
+  try {
+    for (const [index, line] of lines.entries()) {
+      const batch = await batchesCol.findOne({ _id: line.batchId, medicineId: line.medicineId });
+      const med = await medicinesCol.findOne({ _id: line.medicineId });
+      if (!batch || !med) throw new Error('Item no longer exists.');
 
-    total += item.quantity * item.price;
+      // the filter makes the decrement atomic: stock can never go negative
+      const result = await batchesCol.updateOne(
+        { _id: line.batchId, quantity: { $gte: line.quantity } },
+        { $inc: { quantity: -line.quantity } }
+      );
+      if (result.modifiedCount !== 1) throw new Error('Not enough stock.');
+      taken.push(line);
 
-    // Deduct stock
-    await batchesCol.updateOne(
-      { _id: item.batchId },
-      { $inc: { quantity: -item.quantity } }
-    );
+      const price = (batch.retailPrice / (med.stripsPerBox || 1)) * (1 - discount / 100);
+      const itemId = `item-${saleId}-${index}`;
+      itemsRecord[itemId] = { id: itemId, saleId, ...line, price };
+      total += line.quantity * price;
+    }
+
+    await salesCol.insertOne({ _id: saleId, total, items: itemsRecord, createdAt: new Date().toISOString() });
+  } catch (error) {
+    for (const line of taken) {
+      await batchesCol.updateOne({ _id: line.batchId }, { $inc: { quantity: line.quantity } });
+    }
+    throw error;
   }
 
-  await salesCol.insertOne({
-    _id: saleId,
-    total,
-    items: itemsRecord,
-    createdAt: new Date().toISOString()
-  });
-
-  revalidatePath('/');
-}
-
-export async function deleteMedicine(id: string) {
-  const medicinesCol = await getCollection('medicines');
-  const batchesCol = await getCollection('batches');
-  await medicinesCol.deleteOne({ _id: id });
-  await batchesCol.deleteMany({ medicineId: id });
-  revalidatePath('/');
-}
-
-export async function deleteBatch(id: string) {
-  const batchesCol = await getCollection('batches');
-  await batchesCol.deleteOne({ _id: id });
   revalidatePath('/');
 }
 
 export async function importPakistaniMedicines() {
+  await requireAdmin();
   try {
     const categoriesCol = await getCollection('categories');
     const medicinesCol = await getCollection('medicines');
@@ -845,6 +907,7 @@ export async function importPakistaniMedicines() {
     revalidatePath('/');
   } catch (error) {
     console.error('Error in importPakistaniMedicines:', error);
+    throw new Error('Failed to import the default catalog.');
   }
 }
 
@@ -864,13 +927,18 @@ export async function importCustomMedicines(medicines: Array<{
   quantity?: number;
   unit?: 'BOX' | 'STRIP';
 }>) {
+  await requireSession();
+  if (!Array.isArray(medicines) || medicines.length > 5000) throw new Error('Import up to 5000 records at a time.');
   try {
     const categoriesCol = await getCollection('categories');
     const medicinesCol = await getCollection('medicines');
     const batchesCol = await getCollection('batches');
 
     for (const med of medicines) {
-      if (!med.name || !med.genericFormula || !med.categoryName) continue;
+      // skip rows with missing or non-string fields: an object here would become a query operator
+      if (![med?.name, med?.genericFormula, med?.categoryName].every(v => typeof v === 'string' && v && v.length <= 200)) continue;
+      if (med.barcode != null) med.barcode = String(med.barcode);
+      if (med.batchNumber != null) med.batchNumber = String(med.batchNumber);
 
       // Find or create category
       const category = await categoriesCol.findOne({ name: med.categoryName });
@@ -890,7 +958,8 @@ export async function importCustomMedicines(medicines: Array<{
       }
 
       let medicineId = dbMed?._id;
-      const strips = typeof med.stripsPerBox === 'number' ? med.stripsPerBox : 10;
+      const stored = Number(dbMed?.stripsPerBox ?? med.stripsPerBox);
+      const strips = Number.isInteger(stored) && stored > 0 ? stored : 10;
 
       if (!dbMed) {
         medicineId = randomUUID();
@@ -909,9 +978,9 @@ export async function importCustomMedicines(medicines: Array<{
       }
 
       // Add batch if batch information is provided
-      if (med.batchNumber && med.expiryDate && typeof med.purchasePrice === 'number' && typeof med.retailPrice === 'number' && typeof med.quantity === 'number') {
+      if (med.batchNumber && med.expiryDate && [med.purchasePrice, med.retailPrice, med.quantity].every(n => typeof n === 'number' && Number.isFinite(n) && n >= 0) && !Number.isNaN(Date.parse(String(med.expiryDate)))) {
         const unit = med.unit || 'BOX';
-        const quantityInStrips = unit === 'BOX' ? med.quantity * strips : med.quantity;
+        const quantityInStrips = unit === 'BOX' ? med.quantity! * strips : med.quantity!;
 
         // Check if this batch already exists for this medicine to prevent duplicate batch imports
         const existingBatch = await batchesCol.findOne({ medicineId, batchNumber: med.batchNumber });
@@ -938,6 +1007,7 @@ export async function importCustomMedicines(medicines: Array<{
 }
 
 export async function clearAllSystemData() {
+  await requireAdmin();
   try {
     const medicinesCol = await getCollection('medicines');
     const batchesCol = await getCollection('batches');
@@ -957,6 +1027,7 @@ export async function clearAllSystemData() {
 }
 
 export async function clearStockAndSalesData() {
+  await requireAdmin();
   try {
     const batchesCol = await getCollection('batches');
     const salesCol = await getCollection('sales');

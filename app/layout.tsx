@@ -1,27 +1,20 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import { Atkinson_Hyperlegible_Next } from "next/font/google";
 import "./globals.css";
 
-const inter = Inter({ subsets: ["latin"] });
+// Designed to keep look-alike letters apart, which matters when reading drug names.
+const atkinson = Atkinson_Hyperlegible_Next({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
   title: "Farhad Medicos",
-  description: "Local Inventory Management System",
-  icons: {
-    icon: "/icon.svg",
-  },
+  description: "Stock, sales and expiry tracking for Farhad Medicos",
+  icons: { icon: "/icon.svg" },
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
-      <body className={`${inter.className} bg-slate-50 text-slate-900 antialiased`}>
-        {children}
-      </body>
+      <body className={`${atkinson.className} antialiased`}>{children}</body>
     </html>
   );
 }

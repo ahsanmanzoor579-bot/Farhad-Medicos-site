@@ -32,6 +32,7 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
 
 # vercel
 .vercel
@@ -54,3 +55,6 @@ medicine-app-63cce-firebase-adminsdk-fbsvc-d215f07266.json
 firebase-debug.log
 
 
+
+# local databases
+*.db
