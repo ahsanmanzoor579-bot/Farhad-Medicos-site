@@ -1,7 +1,8 @@
 'use client';
 
+import Modal from '../ui/Modal';
 import { useState, useEffect } from 'react';
-import { ScanBarcode, X } from 'lucide-react';
+import { ScanBarcode } from 'lucide-react';
 
 export default function ScanModeModal({
   isOpen,
@@ -28,6 +29,7 @@ export default function ScanModeModal({
 
       if (e.key === 'Enter') {
         if (barcodeBuffer.length > 3) {
+          e.preventDefault();
           onScan(barcodeBuffer);
         }
         setBarcodeBuffer('');
@@ -53,31 +55,12 @@ export default function ScanModeModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-sm z-[100] flex items-center justify-center p-4 print:hidden animate-in fade-in duration-200">
-      <div className="bg-white rounded-[2rem] shadow-2xl p-10 max-w-sm w-full text-center relative overflow-hidden transform transition-all scale-100 animate-in zoom-in-95">
-        <button 
-          onClick={onClose} 
-          className="absolute right-6 top-6 text-slate-400 hover:text-slate-600 bg-slate-100 hover:bg-slate-200 p-2 rounded-full transition-all"
-        >
-          <X className="w-5 h-5" />
-        </button>
-
-        <div className="w-24 h-24 mx-auto bg-blue-100 text-blue-600 rounded-full flex items-center justify-center mb-6 shadow-inner relative">
-          <div className="absolute inset-0 bg-blue-400 rounded-full animate-ping opacity-20"></div>
-          <ScanBarcode className="w-12 h-12 relative z-10" />
-        </div>
-
-        <h3 className="text-2xl font-black text-slate-800 tracking-tight mb-2">Ready to Scan</h3>
-        <p className="text-slate-500 font-medium leading-relaxed">
-          Please point your barcode scanner at the product to automatically add it to your inventory.
-        </p>
-
-        {barcodeBuffer && (
-          <div className="mt-6 p-3 bg-slate-50 border border-slate-100 rounded-xl text-slate-400 font-mono text-sm">
-            Scanning... {barcodeBuffer}
-          </div>
-        )}
+    <Modal title="Scan to add" onClose={onClose}>
+      <div className="py-4 text-center">
+        <ScanBarcode className="mx-auto h-14 w-14 text-brand" />
+        <p className="mt-3">Scan a product. A known barcode opens Add stock, a new one opens Add medicine.</p>
+        <p role="status" className="hint mt-2 min-h-5">{barcodeBuffer}</p>
       </div>
-    </div>
+    </Modal>
   );
 }

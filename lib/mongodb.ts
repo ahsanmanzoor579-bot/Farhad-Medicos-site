@@ -1,34 +1,17 @@
-import { MongoClient, Db } from 'mongodb';
+import { MongoClient, type Db } from 'mongodb';
 
-const uri = process.env.MONGODB_URI;
-
-if (!uri) {
-  throw new Error('Please add your MONGODB_URI environment variable to your .env file');
-}
-
-let client: MongoClient;
-let clientPromise: Promise<MongoClient>;
-
-if (process.env.NODE_ENV === 'development') {
-  // In development mode, use a global variable so that the value
-  // is preserved across module reloads caused by HMR (Hot Module Replacement).
-  const globalWithMongo = global as typeof globalThis & {
-    _mongoClientPromise?: Promise<MongoClient>;
-  };
-
-  if (!globalWithMongo._mongoClientPromise) {
-    client = new MongoClient(uri);
-    globalWithMongo._mongoClientPromise = client.connect();
-  }
-  clientPromise = globalWithMongo._mongoClientPromise;
-} else {
-  // In production mode, it's best to not use a global variable.
-  client = new MongoClient(uri);
-  clientPromise = client.connect();
-}
+// Kept on `global` so dev hot reloads reuse the connection.
+const cache = global as typeof globalThis & { _mongoClientPromise?: Promise<MongoClient> };
 
 export async function connectToDatabase(): Promise<{ client: MongoClient; db: Db }> {
-  const connectedClient = await clientPromise;
-  const db = connectedClient.db();
-  return { client: connectedClient, db };
+  const uri = process.env.MONGODB_URI;
+  if (!uri) throw new Error('Please add your MONGODB_URI environment variable to your .env file');
+
+  // A failed connect must not stay cached, or the app stays down until a restart.
+  cache._mongoClientPromise ??= new MongoClient(uri).connect().catch((error) => {
+    cache._mongoClientPromise = undefined;
+    throw error;
+  });
+  const client = await cache._mongoClientPromise;
+  return { client, db: client.db() };
 }

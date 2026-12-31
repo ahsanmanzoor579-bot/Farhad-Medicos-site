@@ -1,17 +1,18 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
+import { SESSION_COOKIE, verifyToken } from '@/lib/session';
 
 export function proxy(request: NextRequest) {
-  const authCookie = request.cookies.get('auth_token');
-  const isLoginPage = request.nextUrl.pathname.startsWith('/login');
+  const signedIn = verifyToken(request.cookies.get(SESSION_COOKIE)?.value, 'user');
+  const isLoginPage = request.nextUrl.pathname === '/login';
 
-  // If user has no auth cookie and is NOT on login page, redirect to login
-  if (!authCookie && !isLoginPage) {
+  // If user has no valid session and is NOT on login page, redirect to login
+  if (!signedIn && !isLoginPage) {
     return NextResponse.redirect(new URL('/login', request.url));
   }
 
-  // If user has auth cookie and IS on login page, redirect to dashboard
-  if (authCookie && isLoginPage) {
+  // If user is signed in and IS on login page, redirect to dashboard
+  if (signedIn && isLoginPage) {
     return NextResponse.redirect(new URL('/', request.url));
   }
 
@@ -26,8 +27,8 @@ export const config = {
      * - api (API routes)
      * - _next/static (static files)
      * - _next/image (image optimization files)
-     * - favicon.ico, sitemap.xml, robots.txt (metadata files)
+     * - favicon.ico, icon.svg, sitemap.xml, robots.txt (metadata files)
      */
-    '/((?!api|_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt).*)',
+    '/((?!api|_next/static|_next/image|favicon.ico|icon.svg|sitemap.xml|robots.txt).*)',
   ],
 };
